@@ -316,3 +316,56 @@ class TestModelManagerInference:
         # 64 / 8 = 8 sequences per GPU
         for gpu_key in result.distribution_info.sequences_per_gpu:
             assert result.distribution_info.sequences_per_gpu[gpu_key] == 8
+
+
+class TestModelManagerErrors:
+    """Errors raised by ModelManager are specific and easy to act on."""
+
+    @pytest.mark.asyncio
+    async def test_predict_before_load_raises_clear_error(self, mock_torch_no_cuda):
+        """Calling predict before load_models should not surface a KeyError."""
+        from app.model_manager import GPUDistributor, ModelManager
+
+        manager = ModelManager(
+            model_name="facebook/esm2_t33_650M_UR50D",
+            gpu_distributor=GPUDistributor(),
+        )
+
+        with pytest.raises(RuntimeError, match="not loaded"):
+            await manager.predict_single("MKTVRQ")
+
+        with pytest.raises(RuntimeError, match="not loaded"):
+            await manager.predict_batch(["MKTVRQ"])
+
+    @pytest.mark.asyncio
+    async def test_predict_batch_rejects_empty_list(self, mock_torch_no_cuda):
+        from app.model_manager import GPUDistributor, InvalidSequenceError, ModelManager
+
+        manager = ModelManager(
+            model_name="facebook/esm2_t33_650M_UR50D",
+            gpu_distributor=GPUDistributor(),
+        )
+        manager._is_loaded = True
+
+        with pytest.raises(InvalidSequenceError, match="Empty batch"):
+            await manager.predict_batch([])
+
+    @pytest.mark.parametrize(
+        ("sequence", "message"),
+        [
+            ("", "Empty sequence"),
+            ("MKT123", "Invalid characters"),
+            ("M" * 2000, "exceeds maximum"),
+        ],
+    )
+    def test_validation_failures_are_invalid_sequence_errors(self, sequence, message):
+        """Callers can tell a bad sequence from any other ValueError."""
+        from app.model_manager import InvalidSequenceError, validate_sequence
+
+        with pytest.raises(InvalidSequenceError, match=message):
+            validate_sequence(sequence)
+
+    def test_invalid_sequence_error_is_still_a_value_error(self):
+        from app.model_manager import InvalidSequenceError
+
+        assert issubclass(InvalidSequenceError, ValueError)

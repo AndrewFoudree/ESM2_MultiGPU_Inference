@@ -24,6 +24,7 @@ esm2-multi-gpu-service/
 │   ├── __init__.py
 │   ├── conftest.py
 │   ├── test_api.py
+│   ├── test_batch_queue.py
 │   ├── test_gpu_distributor.py
 │   └── test_model_manager.py
 ├── k8s/
