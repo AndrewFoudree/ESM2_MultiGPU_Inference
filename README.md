@@ -367,7 +367,7 @@ docker run -p 8000:8000 esm2-multi-gpu-inference:latest
 pre-commit run --all-files
 
 # Run flake8 only
-flake8 app/ tests/ scripts/
+flake8 --config app/.flake8 app/ tests/ scripts/
 ```
 
 ### Testing
