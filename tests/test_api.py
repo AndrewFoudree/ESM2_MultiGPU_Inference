@@ -4,6 +4,7 @@ Tests for FastAPI endpoints.
 Tests the /health, /predict, and /predict/batch endpoints.
 """
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -436,3 +437,185 @@ class TestRootEndpoint:
             assert "service" in data
             assert "version" in data
             assert data["docs"] == "/docs"
+
+
+class TestErrorHandling:
+    """Errors map to the right status code and never leak internal details."""
+
+    @pytest.fixture
+    def loaded_manager(self):
+        """Install a loaded mock model manager on the app, then restore the old one."""
+        from app import main as main_module
+
+        manager = MagicMock()
+        manager.is_loaded = True
+
+        original_manager = main_module.model_manager
+        original_queue = main_module.batch_queue
+        main_module.model_manager = manager
+        main_module.batch_queue = None
+        try:
+            yield manager
+        finally:
+            main_module.model_manager = original_manager
+            main_module.batch_queue = original_queue
+
+    @staticmethod
+    async def _post(path: str, payload: dict):
+        from app.main import app
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.post(path, json=payload)
+
+    @pytest.mark.asyncio
+    async def test_unexpected_error_returns_generic_500(self, loaded_manager, caplog):
+        """Internal error text stays in the server log and out of the response."""
+        loaded_manager.predict_single = AsyncMock(
+            side_effect=RuntimeError("CUDA failure in /opt/venv/secret_module.py")
+        )
+
+        with caplog.at_level(logging.ERROR, logger="app.main"):
+            response = await self._post("/predict", {"sequence": "MKTVRQ"})
+
+        assert response.status_code == 500
+        assert "Inference failed" in response.json()["detail"]
+        assert "secret_module" not in response.text
+        assert "secret_module" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_batch_unexpected_error_returns_generic_500(
+        self, loaded_manager, caplog
+    ):
+        loaded_manager.predict_batch = AsyncMock(
+            side_effect=RuntimeError("CUDA failure in /opt/venv/secret_module.py")
+        )
+
+        with caplog.at_level(logging.ERROR, logger="app.main"):
+            response = await self._post(
+                "/predict/batch", {"sequences": ["MKTVRQ", "ACDEFG"]}
+            )
+
+        assert response.status_code == 500
+        assert "Batch inference failed" in response.json()["detail"]
+        assert "secret_module" not in response.text
+        assert "secret_module" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_invalid_sequence_error_returns_400(self, loaded_manager):
+        from app.model_manager import InvalidSequenceError
+
+        loaded_manager.predict_single = AsyncMock(
+            side_effect=InvalidSequenceError("Sequence length 2000 exceeds maximum")
+        )
+
+        response = await self._post("/predict", {"sequence": "MKTVRQ"})
+
+        assert response.status_code == 400
+        assert "exceeds maximum" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_value_error_from_library_code_is_a_server_error(
+        self, loaded_manager
+    ):
+        """Only our own validation errors are the client's fault."""
+        loaded_manager.predict_single = AsyncMock(
+            side_effect=ValueError("shape mismatch in layer 3")
+        )
+
+        response = await self._post("/predict", {"sequence": "MKTVRQ"})
+
+        assert response.status_code == 500
+        assert "shape mismatch" not in response.text
+
+    @pytest.mark.asyncio
+    async def test_whitespace_only_sequence_returns_422(self, loaded_manager):
+        loaded_manager.predict_single = AsyncMock()
+
+        response = await self._post("/predict", {"sequence": "   "})
+
+        assert response.status_code == 422
+        loaded_manager.predict_single.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_batch_whitespace_only_sequence_returns_422(self, loaded_manager):
+        loaded_manager.predict_batch = AsyncMock()
+
+        response = await self._post("/predict/batch", {"sequences": ["MKTVRQ", " "]})
+
+        assert response.status_code == 422
+        loaded_manager.predict_batch.assert_not_called()
+
+
+class TestCors:
+    """Credentials are only allowed for an explicit list of origins."""
+
+    @pytest.mark.asyncio
+    async def test_wildcard_origin_does_not_allow_credentials(self):
+        from app.main import app
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.options(
+                "/predict",
+                headers={
+                    "Origin": "https://other.example",
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+
+        assert "access-control-allow-credentials" not in response.headers
+
+    def test_credentials_only_for_explicit_origins(self):
+        from app.main import _cors_options
+
+        assert _cors_options(["*"])["allow_credentials"] is False
+        assert _cors_options(["https://app.example"])["allow_credentials"] is True
+
+
+class TestLifespan:
+    """Startup and shutdown of the service."""
+
+    @staticmethod
+    def _patch_globals(monkeypatch, manager):
+        """Use a mock ModelManager and restore the module globals afterwards."""
+        from app import main as main_module
+
+        monkeypatch.setattr(
+            main_module, "ModelManager", MagicMock(return_value=manager)
+        )
+        for name in ("model_manager", "gpu_distributor", "batch_queue"):
+            monkeypatch.setattr(main_module, name, None)
+        return main_module
+
+    @pytest.mark.asyncio
+    async def test_cleanup_runs_when_model_loading_fails(
+        self, mock_torch_no_cuda, monkeypatch
+    ):
+        manager = MagicMock()
+        manager.load_models = AsyncMock(side_effect=RuntimeError("download failed"))
+        manager.cleanup = AsyncMock()
+        main_module = self._patch_globals(monkeypatch, manager)
+
+        with pytest.raises(RuntimeError, match="download failed"):
+            async with main_module.lifespan(main_module.app):
+                pass
+
+        manager.cleanup.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_queue_runs_while_serving_and_stops_on_shutdown(
+        self, mock_torch_no_cuda, monkeypatch
+    ):
+        manager = MagicMock()
+        manager.load_models = AsyncMock()
+        manager.cleanup = AsyncMock()
+        main_module = self._patch_globals(monkeypatch, manager)
+
+        async with main_module.lifespan(main_module.app):
+            queue = main_module.batch_queue
+            assert queue is not None
+            assert queue._running
+
+        assert not queue._running
+        manager.cleanup.assert_awaited_once()

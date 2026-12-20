@@ -48,6 +48,8 @@ class PredictionRequest(BaseModel):
     def validate_sequence(cls, v: str) -> str:
         """Validate protein sequence characters."""
         v = v.upper().strip()
+        if not v:
+            raise ValueError("Sequence cannot be empty or contain only whitespace")
         valid_chars = set("ACDEFGHIKLMNPQRSTVWXY")
         invalid = set(v) - valid_chars
         if invalid:

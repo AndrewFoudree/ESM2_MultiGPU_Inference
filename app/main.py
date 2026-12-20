@@ -7,12 +7,18 @@ using the ESM-2 model with automatic multi-GPU scaling.
 
 import logging
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.model_manager import BatchQueue, GPUDistributor, ModelManager
+from app.model_manager import (
+    BatchQueue,
+    GPUDistributor,
+    InvalidSequenceError,
+    ModelManager,
+)
 from app.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
@@ -43,40 +49,46 @@ async def lifespan(app: FastAPI):
 
     logger.info("Starting ESM-2 Multi-GPU Inference Service...")
 
+    # Start from a clean state in case the app is started more than once
+    batch_queue = None
+
     # Initialize GPU distributor and model manager
     gpu_distributor = GPUDistributor()
     model_manager = ModelManager(
         model_name=settings.MODEL_NAME, gpu_distributor=gpu_distributor
     )
 
-    # Load models onto available GPUs
-    await model_manager.load_models()
+    try:
+        # Load models onto available GPUs
+        await model_manager.load_models()
 
-    # Initialize and start batch queue if enabled
-    if settings.BATCH_QUEUE_ENABLED:
-        batch_queue = BatchQueue(
-            model_manager=model_manager,
-            max_wait_ms=settings.BATCH_QUEUE_MAX_WAIT_MS,
-            max_batch_size=settings.BATCH_QUEUE_MAX_SIZE,
-        )
-        await batch_queue.start()
-        logger.info(
-            f"Batch queue enabled (max_wait={settings.BATCH_QUEUE_MAX_WAIT_MS}ms, "
-            f"max_size={settings.BATCH_QUEUE_MAX_SIZE})"
-        )
+        # Initialize and start batch queue if enabled
+        if settings.BATCH_QUEUE_ENABLED:
+            batch_queue = BatchQueue(
+                model_manager=model_manager,
+                max_wait_ms=settings.BATCH_QUEUE_MAX_WAIT_MS,
+                max_batch_size=settings.BATCH_QUEUE_MAX_SIZE,
+            )
+            await batch_queue.start()
+            logger.info(
+                f"Batch queue enabled (max_wait={settings.BATCH_QUEUE_MAX_WAIT_MS}ms, "
+                f"max_size={settings.BATCH_QUEUE_MAX_SIZE})"
+            )
 
-    logger.info(f"Service ready with {gpu_distributor.gpu_count} GPU(s) available")
+        logger.info(f"Service ready with {gpu_distributor.gpu_count} GPU(s) available")
 
-    yield
+        yield
+    finally:
+        # Runs on shutdown and also when startup fails, so that threads and
+        # GPU memory are released either way
+        logger.info("Shutting down service...")
 
-    # Cleanup on shutdown
-    logger.info("Shutting down service...")
-
-    if batch_queue:
-        await batch_queue.stop()
-
-    await model_manager.cleanup()
-    logger.info("Service shutdown complete")
+        try:
+            if batch_queue:
+                await batch_queue.stop()
+        finally:
+            await model_manager.cleanup()
+        logger.info("Service shutdown complete")
 
 
 app = FastAPI(
@@ -89,14 +101,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+def _cors_options(origins: list[str]) -> dict[str, Any]:
+    """
+    Build the CORS middleware options for a list of allowed origins.
+
+    Credentials (cookies, authorization headers) are only enabled for an
+    explicit list of origins. With the "*" wildcard, Starlette would echo any
+    origin back with credentials enabled, so any website could send
+    credentialed requests and read the responses.
+    """
+    return {
+        "allow_origins": origins,
+        "allow_credentials": "*" not in origins,
+        "allow_methods": ["*"],
+        "allow_headers": ["*"],
+    }
+
+
 # Add CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(CORSMiddleware, **_cors_options(settings.CORS_ORIGINS))
 
 
 @app.get(
@@ -187,15 +211,16 @@ async def predict(request: PredictionRequest) -> PredictionResponse:
                 include_attention=request.include_attention,
             )
         return result
-    except ValueError as e:
+    except InvalidSequenceError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
     except Exception as e:
-        logger.error(f"Prediction error: {e}")
+        # Keep the details in the server log and out of the response
+        logger.exception("Prediction failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Inference failed: {str(e)}",
+            detail="Inference failed. See the server logs for details.",
         ) from e
 
 
@@ -249,15 +274,16 @@ async def predict_batch(request: BatchPredictionRequest) -> BatchPredictionRespo
             include_attention=request.include_attention,
         )
         return result
-    except ValueError as e:
+    except InvalidSequenceError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
     except Exception as e:
-        logger.error(f"Batch prediction error: {e}")
+        # Keep the details in the server log and out of the response
+        logger.exception("Batch prediction failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Batch inference failed: {str(e)}",
+            detail="Batch inference failed. See the server logs for details.",
         ) from e
 
 

@@ -14,7 +14,9 @@ class Settings(BaseSettings):
     - MODEL_NAME: HuggingFace model identifier
     - MAX_BATCH_SIZE: Maximum sequences per batch request
     - MAX_SEQUENCE_LENGTH: Maximum protein sequence length
-    - CORS_ORIGINS: Allowed CORS origins (comma-separated)
+    - CORS_ORIGINS: Allowed CORS origins as a JSON list,
+      for example '["https://app.example.com"]'. A plain comma-separated
+      value is rejected at startup.
     - LOG_LEVEL: Logging level (DEBUG, INFO, WARNING, ERROR)
     - WORKERS: Number of Uvicorn workers (for non-GPU deployment)
     - BATCH_QUEUE_ENABLED: Enable request batching for /predict endpoint

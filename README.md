@@ -26,7 +26,8 @@ esm2-multi-gpu-service/
 │   ├── test_api.py
 │   ├── test_batch_queue.py
 │   ├── test_gpu_distributor.py
-│   └── test_model_manager.py
+│   ├── test_model_manager.py
+│   └── test_schemas.py
 ├── k8s/
 │   ├── namespace.yaml
 │   ├── deployment.yaml
