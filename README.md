@@ -37,7 +37,8 @@ esm2-multi-gpu-service/
 │   ├── ingress.yaml
 │   └── esm2-8gpu-service.yaml
 ├── scripts/
-│   └── benchmark.py
+│   ├── benchmark.py
+│   └── fault_tolerance_test.sh
 ├── Dockerfile
 ├── requirements.txt
 ├── requirements-dev.txt
