@@ -51,7 +51,7 @@ class TestGPUDistributor:
         assert len(distribution) == 4
 
         # Each GPU should get 2 sequences
-        for gpu_id, indices, seqs in distribution:
+        for _gpu_id, indices, seqs in distribution:
             assert len(indices) == 2
             assert len(seqs) == 2
 
@@ -89,7 +89,7 @@ class TestGPUDistributor:
         # 64 / 8 = 8 sequences per GPU
         assert len(distribution) == 8
 
-        for gpu_id, indices, seqs in distribution:
+        for _gpu_id, indices, seqs in distribution:
             assert len(indices) == 8
             assert len(seqs) == 8
 
@@ -212,8 +212,8 @@ class TestGPUDistributionAlgorithm:
 
         distribution = distributor.distribute_batch(sequences)
 
-        for gpu_id, indices, seqs in distribution:
-            for idx, seq in zip(indices, seqs):
+        for _gpu_id, indices, seqs in distribution:
+            for idx, seq in zip(indices, seqs, strict=True):
                 assert seq == f"SEQ{idx}"
 
     def test_distribution_is_balanced(self, mock_torch_cuda_8gpu):

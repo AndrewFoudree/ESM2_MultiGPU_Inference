@@ -5,7 +5,7 @@ Provides mocked GPU operations for testing without actual hardware.
 """
 
 import asyncio
-from typing import Any, Dict, List
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 class MockTensor:
     """Mock PyTorch tensor for testing."""
 
-    def __init__(self, data: List[float] = None, shape: tuple = None):
+    def __init__(self, data: list[float] = None, shape: tuple = None):
         self._data = data or [0.1] * 1280  # Default ESM-2 embedding dim
         self._shape = shape or (len(self._data),)
 
@@ -236,7 +236,7 @@ def mock_transformers(mock_model, mock_tokenizer):
 
 
 @pytest.fixture
-def sample_sequences() -> List[str]:
+def sample_sequences() -> list[str]:
     """Sample protein sequences for testing."""
     return [
         "MKTVRQERLKSIVRILERSKEPVSGAQL",
@@ -251,7 +251,7 @@ def sample_sequences() -> List[str]:
 
 
 @pytest.fixture
-def sample_batch_64() -> List[str]:
+def sample_batch_64() -> list[str]:
     """64 sample sequences for max batch testing."""
     base_sequences = [
         "MKTVRQERLKSIVRILERSKEPVSGAQL",
@@ -293,7 +293,7 @@ def event_loop():
 # ============================================================================
 
 
-def assert_valid_embedding(embedding: List[float], expected_dim: int = 1280):
+def assert_valid_embedding(embedding: list[float], expected_dim: int = 1280):
     """Assert that an embedding is valid."""
     assert embedding is not None
     assert isinstance(embedding, list)
@@ -301,7 +301,7 @@ def assert_valid_embedding(embedding: List[float], expected_dim: int = 1280):
     assert all(isinstance(x, (int, float)) for x in embedding)
 
 
-def assert_valid_health_response(response: Dict[str, Any]):
+def assert_valid_health_response(response: dict[str, Any]):
     """Assert health response is valid."""
     assert "status" in response
     assert "gpu_count" in response

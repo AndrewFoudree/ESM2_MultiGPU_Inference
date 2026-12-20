@@ -2,12 +2,13 @@
 Pydantic schemas for ESM-2 Multi-GPU Inference Service
 Defines request and response models for all API endpoints.
 """
-from typing import Dict, List, Optional
+
 from pydantic import BaseModel, Field, field_validator
 
 
 class HealthResponse(BaseModel):
     """Health check response model."""
+
     model_config = {"protected_namespaces": ()}
     status: str = Field(
         ..., description="Service status: 'healthy', 'initializing', or 'unhealthy'"
@@ -15,7 +16,7 @@ class HealthResponse(BaseModel):
     gpu_count: int = Field(
         ..., description="Number of available GPUs (0, 1, 4, or 8)", ge=0
     )
-    gpu_ids: List[int] = Field(
+    gpu_ids: list[int] = Field(
         default_factory=list, description="List of available GPU device IDs"
     )
     model_loaded: bool = Field(
@@ -27,6 +28,7 @@ class HealthResponse(BaseModel):
 
 class PredictionRequest(BaseModel):
     """Request model for single sequence prediction."""
+
     sequence: str = Field(
         ...,
         description="Protein sequence using standard amino acid codes",
@@ -70,16 +72,17 @@ class PredictionRequest(BaseModel):
 
 class PredictionResponse(BaseModel):
     """Response model for single sequence prediction."""
+
     model_config = {"protected_namespaces": ()}
     sequence: str = Field(..., description="Input protein sequence")
     sequence_length: int = Field(..., description="Length of the input sequence")
-    embedding: Optional[List[float]] = Field(
+    embedding: list[float] | None = Field(
         default=None, description="Sequence embedding vector (mean-pooled)"
     )
-    embedding_dim: Optional[int] = Field(
+    embedding_dim: int | None = Field(
         default=None, description="Dimension of the embedding vector"
     )
-    attention_shape: Optional[List[int]] = Field(
+    attention_shape: list[int] | None = Field(
         default=None, description="Shape of attention weights [heads, seq_len, seq_len]"
     )
     gpu_id: int = Field(..., description="GPU device ID used for inference")
@@ -91,7 +94,8 @@ class PredictionResponse(BaseModel):
 
 class BatchPredictionRequest(BaseModel):
     """Request model for batch sequence prediction."""
-    sequences: List[str] = Field(
+
+    sequences: list[str] = Field(
         ...,
         description="List of protein sequences (max 64)",
         min_length=1,
@@ -106,7 +110,7 @@ class BatchPredictionRequest(BaseModel):
 
     @field_validator("sequences")
     @classmethod
-    def validate_sequences(cls, v: List[str]) -> List[str]:
+    def validate_sequences(cls, v: list[str]) -> list[str]:
         """Validate all protein sequences in batch."""
         valid_chars = set("ACDEFGHIKLMNPQRSTVWXY")
         validated = []
@@ -141,15 +145,14 @@ class BatchPredictionRequest(BaseModel):
 
 class SequenceResult(BaseModel):
     """Result for a single sequence in batch prediction."""
+
     sequence: str = Field(..., description="Input protein sequence")
     sequence_length: int = Field(..., description="Length of the sequence")
-    embedding: Optional[List[float]] = Field(
+    embedding: list[float] | None = Field(
         default=None, description="Sequence embedding vector"
     )
-    embedding_dim: Optional[int] = Field(
-        default=None, description="Embedding dimension"
-    )
-    attention_shape: Optional[List[int]] = Field(
+    embedding_dim: int | None = Field(default=None, description="Embedding dimension")
+    attention_shape: list[int] | None = Field(
         default=None, description="Attention weights shape"
     )
     gpu_id: int = Field(..., description="GPU that processed this sequence")
@@ -160,18 +163,19 @@ class GPUDistributionInfo(BaseModel):
 
     total_sequences: int = Field(..., description="Total number of sequences in batch")
     num_gpus_used: int = Field(..., description="Number of GPUs used for this batch")
-    sequences_per_gpu: Dict[str, int] = Field(
+    sequences_per_gpu: dict[str, int] = Field(
         ..., description="Number of sequences assigned to each GPU"
     )
-    gpu_assignments: Dict[str, List[int]] = Field(
+    gpu_assignments: dict[str, list[int]] = Field(
         ..., description="Mapping of GPU ID to sequence indices"
     )
 
 
 class BatchPredictionResponse(BaseModel):
     """Response model for batch sequence prediction."""
+
     model_config = {"protected_namespaces": ()}
-    results: List[SequenceResult] = Field(
+    results: list[SequenceResult] = Field(
         ..., description="Prediction results for each sequence"
     )
     total_sequences: int = Field(..., description="Total number of sequences processed")

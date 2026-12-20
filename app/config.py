@@ -3,8 +3,6 @@ Configuration settings for ESM-2 Multi-GPU Inference Service
 Uses Pydantic Settings for environment variable management.
 """
 
-from typing import List
-
 from pydantic_settings import BaseSettings
 
 
@@ -35,7 +33,7 @@ class Settings(BaseSettings):
     WORKERS: int = 1  # Keep at 1 for GPU - each worker loads models
 
     # CORS settings
-    CORS_ORIGINS: List[str] = ["*"]
+    CORS_ORIGINS: list[str] = ["*"]
 
     # Logging
     LOG_LEVEL: str = "INFO"

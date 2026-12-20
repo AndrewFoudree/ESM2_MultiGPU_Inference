@@ -14,7 +14,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import torch
 
@@ -49,7 +49,7 @@ class GPUDistributor:
     """
 
     _gpu_count: int = field(default=0, init=False)
-    _gpu_ids: List[int] = field(default_factory=list, init=False)
+    _gpu_ids: list[int] = field(default_factory=list, init=False)
     _device_type: str = field(default="cpu", init=False)
 
     def __post_init__(self):
@@ -89,7 +89,7 @@ class GPUDistributor:
         return self._gpu_count
 
     @property
-    def gpu_ids(self) -> List[int]:
+    def gpu_ids(self) -> list[int]:
         """Return list of GPU device IDs."""
         return self._gpu_ids.copy()
 
@@ -113,8 +113,8 @@ class GPUDistributor:
         return torch.device("cpu")
 
     def distribute_batch(
-        self, sequences: List[str]
-    ) -> List[Tuple[int, List[int], List[str]]]:
+        self, sequences: list[str]
+    ) -> list[tuple[int, list[int], list[str]]]:
         """
         Distribute a batch of sequences across available GPUs.
 
@@ -163,7 +163,7 @@ class GPUDistributor:
 
         return distribution
 
-    def get_distribution_info(self, sequences: List[str]) -> GPUDistributionInfo:
+    def get_distribution_info(self, sequences: list[str]) -> GPUDistributionInfo:
         """
         Get detailed distribution information for logging/response.
 
@@ -223,7 +223,7 @@ class BatchQueue:
         self.max_wait_ms = max_wait_ms
         self.max_batch_size = max_batch_size
         self.queue: asyncio.Queue = asyncio.Queue()
-        self._processor_task: Optional[asyncio.Task] = None
+        self._processor_task: asyncio.Task | None = None
         self._running = False
 
     async def start(self) -> None:
@@ -292,7 +292,7 @@ class BatchQueue:
         """
         while self._running:
             try:
-                batch: List[Dict[str, Any]] = []
+                batch: list[dict[str, Any]] = []
 
                 # Wait for first request (blocking)
                 try:
@@ -341,7 +341,7 @@ class BatchQueue:
                     if not request["future"].done():
                         request["future"].set_exception(e)
 
-    async def _process_batch(self, batch: List[Dict[str, Any]]) -> None:
+    async def _process_batch(self, batch: list[dict[str, Any]]) -> None:
         """
         Process a batch of requests and resolve their futures.
 
@@ -371,9 +371,7 @@ class BatchQueue:
             total_time = time.time() - start_time
 
             # Resolve individual futures
-            for i, (request, result) in enumerate(
-                zip(batch, batch_response.results)
-            ):
+            for request, result in zip(batch, batch_response.results, strict=False):
                 individual_time = time.time() - request["submit_time"]
                 response = PredictionResponse(
                     sequence=result.sequence,
@@ -387,9 +385,7 @@ class BatchQueue:
                 )
                 request["future"].set_result(response)
 
-            logger.debug(
-                f"Batch of {len(batch)} completed in {total_time*1000:.1f}ms"
-            )
+            logger.debug(f"Batch of {len(batch)} completed in {total_time*1000:.1f}ms")
 
         except Exception as e:
             logger.error(f"Batch processing error: {e}")
@@ -427,8 +423,8 @@ class ModelManager:
         """
         self.model_name = model_name
         self.gpu_distributor = gpu_distributor
-        self.models: Dict[int, Any] = {}  # gpu_id -> model
-        self.tokenizers: Dict[int, Any] = {}  # gpu_id -> tokenizer
+        self.models: dict[int, Any] = {}  # gpu_id -> model
+        self.tokenizers: dict[int, Any] = {}  # gpu_id -> tokenizer
         self._is_loaded = False
         self._executor = ThreadPoolExecutor(
             max_workers=max(gpu_distributor.gpu_count, 1)
@@ -489,10 +485,10 @@ class ModelManager:
     def _run_inference_on_gpu(
         self,
         gpu_id: int,
-        sequences: List[str],
+        sequences: list[str],
         include_embeddings: bool = True,
         include_attention: bool = False,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Run inference on a specific GPU (synchronous, for thread pool).
 
@@ -601,7 +597,7 @@ class ModelManager:
 
     async def predict_batch(
         self,
-        sequences: List[str],
+        sequences: list[str],
         include_embeddings: bool = True,
         include_attention: bool = False,
     ) -> BatchPredictionResponse:
@@ -654,7 +650,7 @@ class ModelManager:
 
         for indices, task in tasks:
             results = await task
-            for idx, result in zip(indices, results):
+            for idx, result in zip(indices, results, strict=False):
                 all_results[idx] = result
 
         total_time = time.time() - start_time
@@ -711,7 +707,7 @@ class ModelManager:
         """Clean up models and free GPU memory."""
         logger.info("Cleaning up model resources...")
 
-        for gpu_id, model in self.models.items():
+        for _gpu_id, model in self.models.items():
             del model
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()

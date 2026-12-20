@@ -194,8 +194,8 @@ class TestModelManagerInference:
         )
 
         # Set up mocked models for each GPU
-        manager.models = {i: mock_model for i in range(4)}
-        manager.tokenizers = {i: mock_tokenizer for i in range(4)}
+        manager.models = dict.fromkeys(range(4), mock_model)
+        manager.tokenizers = dict.fromkeys(range(4), mock_tokenizer)
         manager._is_loaded = True
 
         # Track which GPUs were called
@@ -217,8 +217,14 @@ class TestModelManagerInference:
         manager._run_inference_on_gpu = mock_inference
 
         sequences = [
-            "MKTVRQERLKA", "MKTVRQERLKC", "MKTVRQERLKD", "MKTVRQERLKE",
-            "MKTVRQERLKF", "MKTVRQERLKG", "MKTVRQERLKH", "MKTVRQERLKI"
+            "MKTVRQERLKA",
+            "MKTVRQERLKC",
+            "MKTVRQERLKD",
+            "MKTVRQERLKE",
+            "MKTVRQERLKF",
+            "MKTVRQERLKG",
+            "MKTVRQERLKH",
+            "MKTVRQERLKI",
         ]
         result = await manager.predict_batch(sequences=sequences)
 
@@ -260,9 +266,16 @@ class TestModelManagerInference:
 
         # Create sequences with identifiable content
         sequences = [
-            "ACMKTVRQAA", "ACMKTVRQCC", "ACMKTVRQDD", "ACMKTVRQEE",
-            "ACMKTVRQFF", "ACMKTVRQGG", "ACMKTVRQHH", "ACMKTVRQII",
-            "ACMKTVRQKK", "ACMKTVRQLL"
+            "ACMKTVRQAA",
+            "ACMKTVRQCC",
+            "ACMKTVRQDD",
+            "ACMKTVRQEE",
+            "ACMKTVRQFF",
+            "ACMKTVRQGG",
+            "ACMKTVRQHH",
+            "ACMKTVRQII",
+            "ACMKTVRQKK",
+            "ACMKTVRQLL",
         ]
         result = await manager.predict_batch(sequences=sequences)
 
