@@ -237,19 +237,6 @@ For high-throughput scenarios with many concurrent single-sequence requests, the
 - **GPU memory**: A10G has 24GB; model uses ~2-3GB per replica
 - **Inter-GPU overhead**: ThreadPool coordination adds minimal latency
 
-### Benchmark Results (Expected)
-
-```
-Batch Size | 1 GPU    | 4 GPUs   | 8 GPUs
------------|----------|----------|----------
-1          | 50ms     | 50ms     | 50ms
-8          | 400ms    | 120ms    | 70ms
-32         | 1600ms   | 420ms    | 230ms
-64         | 3200ms   | 820ms    | 430ms
-```
-
-*Note: Actual results vary based on sequence length and hardware.*
-
 ---
 
 ## ☸️ Kubernetes Deployment
