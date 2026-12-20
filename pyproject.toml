@@ -53,6 +53,9 @@ Documentation = "https://github.com/yourusername/esm2-multi-gpu-service#readme"
 Repository = "https://github.com/yourusername/esm2-multi-gpu-service.git"
 Issues = "https://github.com/yourusername/esm2-multi-gpu-service/issues"
 
+[tool.setuptools.packages.find]
+include = ["app", "app.*"]
+
 # ==============================================================================
 # Tool Configuration
 # ==============================================================================
