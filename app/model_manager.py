@@ -14,7 +14,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import torch
 
@@ -27,6 +27,43 @@ from app.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class InvalidSequenceError(ValueError):
+    """
+    Raised when a request contains a sequence the model cannot accept.
+
+    This is a client error. Any other exception raised while running inference
+    is a server error, including a plain ValueError from library code.
+    """
+
+
+def validate_sequence(sequence: str) -> None:
+    """
+    Validate a protein sequence.
+
+    Args:
+        sequence: Protein sequence to validate
+
+    Raises:
+        InvalidSequenceError: If the sequence is empty, too long or contains
+            characters outside the amino acid alphabet
+    """
+    if not sequence:
+        raise InvalidSequenceError("Empty sequence provided")
+
+    if len(sequence) > settings.MAX_SEQUENCE_LENGTH:
+        raise InvalidSequenceError(
+            f"Sequence length {len(sequence)} exceeds maximum "
+            f"of {settings.MAX_SEQUENCE_LENGTH}"
+        )
+
+    # Standard amino acid alphabet
+    valid_chars = set("ACDEFGHIKLMNPQRSTVWXY")
+    invalid_chars = set(sequence.upper()) - valid_chars
+
+    if invalid_chars:
+        raise InvalidSequenceError(f"Invalid characters in sequence: {invalid_chars}")
 
 
 @dataclass
@@ -49,7 +86,7 @@ class GPUDistributor:
     """
 
     _gpu_count: int = field(default=0, init=False)
-    _gpu_ids: List[int] = field(default_factory=list, init=False)
+    _gpu_ids: list[int] = field(default_factory=list, init=False)
     _device_type: str = field(default="cpu", init=False)
 
     def __post_init__(self):
@@ -89,7 +126,7 @@ class GPUDistributor:
         return self._gpu_count
 
     @property
-    def gpu_ids(self) -> List[int]:
+    def gpu_ids(self) -> list[int]:
         """Return list of GPU device IDs."""
         return self._gpu_ids.copy()
 
@@ -113,8 +150,8 @@ class GPUDistributor:
         return torch.device("cpu")
 
     def distribute_batch(
-        self, sequences: List[str]
-    ) -> List[Tuple[int, List[int], List[str]]]:
+        self, sequences: list[str]
+    ) -> list[tuple[int, list[int], list[str]]]:
         """
         Distribute a batch of sequences across available GPUs.
 
@@ -163,7 +200,7 @@ class GPUDistributor:
 
         return distribution
 
-    def get_distribution_info(self, sequences: List[str]) -> GPUDistributionInfo:
+    def get_distribution_info(self, sequences: list[str]) -> GPUDistributionInfo:
         """
         Get detailed distribution information for logging/response.
 
@@ -223,7 +260,7 @@ class BatchQueue:
         self.max_wait_ms = max_wait_ms
         self.max_batch_size = max_batch_size
         self.queue: asyncio.Queue = asyncio.Queue()
-        self._processor_task: Optional[asyncio.Task] = None
+        self._processor_task: asyncio.Task | None = None
         self._running = False
 
     async def start(self) -> None:
@@ -267,7 +304,18 @@ class BatchQueue:
 
         Returns:
             PredictionResponse with inference results
+
+        Raises:
+            InvalidSequenceError: If the sequence is not valid
+            RuntimeError: If the queue is not running
         """
+        if not self._running:
+            raise RuntimeError("BatchQueue is not running")
+
+        # Reject a bad sequence here, before it joins a batch, so that it cannot
+        # fail the other requests that are batched with it.
+        validate_sequence(sequence)
+
         future: asyncio.Future = asyncio.Future()
         request = {
             "sequence": sequence,
@@ -292,7 +340,7 @@ class BatchQueue:
         """
         while self._running:
             try:
-                batch: List[Dict[str, Any]] = []
+                batch: list[dict[str, Any]] = []
 
                 # Wait for first request (blocking)
                 try:
@@ -323,31 +371,38 @@ class BatchQueue:
                 await self._process_batch(batch)
 
             except asyncio.CancelledError:
-                # Handle any remaining requests before shutdown
-                remaining_batch = []
+                # Finish what was already accepted before shutting down: the
+                # batch that was being collected or processed, plus anything
+                # still waiting in the queue.
+                pending = list(batch)
                 while not self.queue.empty():
                     try:
-                        remaining_batch.append(self.queue.get_nowait())
+                        pending.append(self.queue.get_nowait())
                     except asyncio.QueueEmpty:
                         break
-                if remaining_batch:
-                    await self._process_batch(remaining_batch)
+                try:
+                    await self._process_batch(pending)
+                finally:
+                    self._fail_unfinished(
+                        pending,
+                        RuntimeError("BatchQueue stopped before the request finished"),
+                    )
                 raise
 
             except Exception as e:
-                logger.error(f"BatchQueue processor error: {e}")
+                logger.exception("BatchQueue processor error")
                 # Fail all pending requests in the current batch
-                for request in batch:
-                    if not request["future"].done():
-                        request["future"].set_exception(e)
+                self._fail_unfinished(batch, e)
 
-    async def _process_batch(self, batch: List[Dict[str, Any]]) -> None:
+    async def _process_batch(self, batch: list[dict[str, Any]]) -> None:
         """
         Process a batch of requests and resolve their futures.
 
         Args:
             batch: List of request dictionaries with sequences and futures
         """
+        # Skip callers that already gave up (cancelled or timed out)
+        batch = [r for r in batch if not r["future"].done()]
         if not batch:
             return
 
@@ -370,10 +425,16 @@ class BatchQueue:
 
             total_time = time.time() - start_time
 
+            if len(batch_response.results) != len(batch):
+                raise RuntimeError(
+                    f"Expected {len(batch)} results but the model returned "
+                    f"{len(batch_response.results)}"
+                )
+
             # Resolve individual futures
-            for i, (request, result) in enumerate(
-                zip(batch, batch_response.results)
-            ):
+            for request, result in zip(batch, batch_response.results, strict=True):
+                if request["future"].done():
+                    continue  # the caller gave up while the batch was running
                 individual_time = time.time() - request["submit_time"]
                 response = PredictionResponse(
                     sequence=result.sequence,
@@ -387,15 +448,18 @@ class BatchQueue:
                 )
                 request["future"].set_result(response)
 
-            logger.debug(
-                f"Batch of {len(batch)} completed in {total_time*1000:.1f}ms"
-            )
+            logger.debug(f"Batch of {len(batch)} completed in {total_time*1000:.1f}ms")
 
         except Exception as e:
-            logger.error(f"Batch processing error: {e}")
-            for request in batch:
-                if not request["future"].done():
-                    request["future"].set_exception(e)
+            logger.exception("Batch processing failed")
+            self._fail_unfinished(batch, e)
+
+    @staticmethod
+    def _fail_unfinished(requests: list[dict[str, Any]], error: BaseException) -> None:
+        """Give every request that has no outcome yet the same error."""
+        for request in requests:
+            if not request["future"].done():
+                request["future"].set_exception(error)
 
 
 class ModelManager:
@@ -427,8 +491,8 @@ class ModelManager:
         """
         self.model_name = model_name
         self.gpu_distributor = gpu_distributor
-        self.models: Dict[int, Any] = {}  # gpu_id -> model
-        self.tokenizers: Dict[int, Any] = {}  # gpu_id -> tokenizer
+        self.models: dict[int, Any] = {}  # gpu_id -> model
+        self.tokenizers: dict[int, Any] = {}  # gpu_id -> tokenizer
         self._is_loaded = False
         self._executor = ThreadPoolExecutor(
             max_workers=max(gpu_distributor.gpu_count, 1)
@@ -489,10 +553,10 @@ class ModelManager:
     def _run_inference_on_gpu(
         self,
         gpu_id: int,
-        sequences: List[str],
+        sequences: list[str],
         include_embeddings: bool = True,
         include_attention: bool = False,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Run inference on a specific GPU (synchronous, for thread pool).
 
@@ -566,6 +630,8 @@ class ModelManager:
         Returns:
             PredictionResponse with inference results
         """
+        self._require_loaded()
+
         # Validate sequence
         self._validate_sequence(sequence)
 
@@ -601,7 +667,7 @@ class ModelManager:
 
     async def predict_batch(
         self,
-        sequences: List[str],
+        sequences: list[str],
         include_embeddings: bool = True,
         include_attention: bool = False,
     ) -> BatchPredictionResponse:
@@ -625,6 +691,11 @@ class ModelManager:
         Returns:
             BatchPredictionResponse with all results and distribution info
         """
+        self._require_loaded()
+
+        if not sequences:
+            raise InvalidSequenceError("Empty batch provided")
+
         # Validate all sequences
         for seq in sequences:
             self._validate_sequence(seq)
@@ -654,7 +725,7 @@ class ModelManager:
 
         for indices, task in tasks:
             results = await task
-            for idx, result in zip(indices, results):
+            for idx, result in zip(indices, results, strict=True):
                 all_results[idx] = result
 
         total_time = time.time() - start_time
@@ -689,29 +760,20 @@ class ModelManager:
             sequence: Protein sequence to validate
 
         Raises:
-            ValueError: If sequence is invalid
+            InvalidSequenceError: If sequence is invalid
         """
-        if not sequence:
-            raise ValueError("Empty sequence provided")
+        validate_sequence(sequence)
 
-        if len(sequence) > settings.MAX_SEQUENCE_LENGTH:
-            raise ValueError(
-                f"Sequence length {len(sequence)} exceeds maximum "
-                f"of {settings.MAX_SEQUENCE_LENGTH}"
-            )
-
-        # Standard amino acid alphabet
-        valid_chars = set("ACDEFGHIKLMNPQRSTVWXY")
-        invalid_chars = set(sequence.upper()) - valid_chars
-
-        if invalid_chars:
-            raise ValueError(f"Invalid characters in sequence: {invalid_chars}")
+    def _require_loaded(self) -> None:
+        """Raise a clear error if load_models() has not completed."""
+        if not self._is_loaded:
+            raise RuntimeError("Models are not loaded. Call load_models() first.")
 
     async def cleanup(self) -> None:
         """Clean up models and free GPU memory."""
         logger.info("Cleaning up model resources...")
 
-        for gpu_id, model in self.models.items():
+        for _gpu_id, model in self.models.items():
             del model
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()

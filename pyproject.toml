@@ -53,6 +53,9 @@ Documentation = "https://github.com/yourusername/esm2-multi-gpu-service#readme"
 Repository = "https://github.com/yourusername/esm2-multi-gpu-service.git"
 Issues = "https://github.com/yourusername/esm2-multi-gpu-service/issues"
 
+[tool.setuptools.packages.find]
+include = ["app", "app.*"]
+
 # ==============================================================================
 # Tool Configuration
 # ==============================================================================
@@ -117,6 +120,17 @@ skip = [".git", ".venv", "venv", "__pycache__"]
 [tool.ruff]
 line-length = 88
 target-version = "py310"
+exclude = [
+    ".git",
+    ".ruff_cache",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "build",
+    "dist",
+]
+
+[tool.ruff.lint]
 select = [
     "E",   # pycodestyle errors
     "W",   # pycodestyle warnings
@@ -130,17 +144,8 @@ ignore = [
     "E501",  # line too long (handled by black)
     "B008",  # do not perform function calls in argument defaults
 ]
-exclude = [
-    ".git",
-    ".ruff_cache",
-    ".venv",
-    "venv",
-    "__pycache__",
-    "build",
-    "dist",
-]
 
-[tool.ruff.per-file-ignores]
+[tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]  # Allow assert in tests
 
 [tool.mypy]

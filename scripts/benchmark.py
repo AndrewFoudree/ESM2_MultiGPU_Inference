@@ -25,7 +25,6 @@ import random
 import statistics
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List
 
 import httpx
 
@@ -62,7 +61,7 @@ def generate_realistic_sequence() -> str:
     return base + generate_random_sequence(extra_length)
 
 
-def generate_batch(size: int) -> List[str]:
+def generate_batch(size: int) -> list[str]:
     """Generate a batch of protein sequences."""
     return [generate_realistic_sequence() for _ in range(size)]
 
@@ -90,7 +89,7 @@ class BenchmarkResult:
     max_latency_ms: float
     errors: int = 0
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return asdict(self)
 
 
@@ -99,11 +98,11 @@ class BenchmarkReport:
     """Complete benchmark report."""
 
     timestamp: str
-    configuration: Dict
-    results: List[BenchmarkResult] = field(default_factory=list)
-    scaling_analysis: Dict = field(default_factory=dict)
+    configuration: dict
+    results: list[BenchmarkResult] = field(default_factory=list)
+    scaling_analysis: dict = field(default_factory=dict)
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
             "timestamp": self.timestamp,
             "configuration": self.configuration,
@@ -177,8 +176,8 @@ class MockGPUBenchmark:
 
 
 async def run_mock_benchmark(
-    gpu_count: int, batch_sizes: List[int], requests_per_batch: int = 100
-) -> List[BenchmarkResult]:
+    gpu_count: int, batch_sizes: list[int], requests_per_batch: int = 100
+) -> list[BenchmarkResult]:
     """
     Run benchmark with mocked GPU operations.
 
@@ -240,10 +239,10 @@ async def run_mock_benchmark(
 
 async def run_service_benchmark(
     base_url: str,
-    batch_sizes: List[int],
+    batch_sizes: list[int],
     requests_per_batch: int = 50,
     timeout: float = 60.0,
-) -> List[BenchmarkResult]:
+) -> list[BenchmarkResult]:
     """
     Run benchmark against a real running service.
 
@@ -340,7 +339,7 @@ async def run_service_benchmark(
 # ==============================================================================
 
 
-def analyze_scaling(results: List[BenchmarkResult]) -> Dict:
+def analyze_scaling(results: list[BenchmarkResult]) -> dict:
     """
     Analyze GPU scaling efficiency from benchmark results.
 
@@ -382,7 +381,7 @@ def analyze_scaling(results: List[BenchmarkResult]) -> Dict:
     return analysis
 
 
-def print_results(results: List[BenchmarkResult], scaling: Dict):
+def print_results(results: list[BenchmarkResult], scaling: dict):
     """Print benchmark results in a formatted table."""
 
     print("\n" + "=" * 80)

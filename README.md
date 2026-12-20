@@ -24,8 +24,10 @@ esm2-multi-gpu-service/
 │   ├── __init__.py
 │   ├── conftest.py
 │   ├── test_api.py
+│   ├── test_batch_queue.py
 │   ├── test_gpu_distributor.py
-│   └── test_model_manager.py
+│   ├── test_model_manager.py
+│   └── test_schemas.py
 ├── k8s/
 │   ├── namespace.yaml
 │   ├── deployment.yaml
@@ -35,7 +37,8 @@ esm2-multi-gpu-service/
 │   ├── ingress.yaml
 │   └── esm2-8gpu-service.yaml
 ├── scripts/
-│   └── benchmark.py
+│   ├── benchmark.py
+│   └── fault_tolerance_test.sh
 ├── Dockerfile
 ├── requirements.txt
 ├── requirements-dev.txt
@@ -237,19 +240,6 @@ For high-throughput scenarios with many concurrent single-sequence requests, the
 - **GPU memory**: A10G has 24GB; model uses ~2-3GB per replica
 - **Inter-GPU overhead**: ThreadPool coordination adds minimal latency
 
-### Benchmark Results (Expected)
-
-```
-Batch Size | 1 GPU    | 4 GPUs   | 8 GPUs
------------|----------|----------|----------
-1          | 50ms     | 50ms     | 50ms
-8          | 400ms    | 120ms    | 70ms
-32         | 1600ms   | 420ms    | 230ms
-64         | 3200ms   | 820ms    | 430ms
-```
-
-*Note: Actual results vary based on sequence length and hardware.*
-
 ---
 
 ## ☸️ Kubernetes Deployment
@@ -377,7 +367,7 @@ docker run -p 8000:8000 esm2-multi-gpu-inference:latest
 pre-commit run --all-files
 
 # Run flake8 only
-flake8 app/ tests/ scripts/
+flake8 --config app/.flake8 app/ tests/ scripts/
 ```
 
 ### Testing
